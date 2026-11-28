@@ -1,0 +1,22 @@
+{
+  "layout": {
+    "header_fraction": 0.10,
+    "footer_fraction": 0.08,
+    "column_gap_min": 0.03,
+    "narrow_block_frac": 0.50,
+    "full_width_frac": 0.55,
+    "title_size_min": 16.0,
+    "heading_size_step": 0.8,
+    "body_size_frac": 0.95
+  },
+  "notes": {
+    "header_fraction": "页面顶部视为页眉条带的高度比例",
+    "footer_fraction": "页面底部视为页脚条带的高度比例",
+    "column_gap_min": "栏间空隙至少占页宽的比例，低于此值判为单栏",
+    "narrow_block_frac": "块宽小于此比例才参与栏缝检测（排除全宽块）",
+    "full_width_frac": "块宽大于此比例视为跨栏全宽块",
+    "title_size_min": "第1页判定标题的最小字号(pt)",
+    "heading_size_step": "章节标题字号至少比正文大出的比例",
+    "body_size_frac": "正文字号估计（中位数，见脚本）"
+  }
+}
