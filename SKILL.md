@@ -52,17 +52,8 @@ cat /input/task.md        # 得到本案例要做什么
 
 ### 第 2 步：运行版面感知提取
 
-先确定**本 Skill 的实际安装目录**并赋给 `SKILL_DIR`（评估环境通常为
-`/skills/weekly-skill`）；若该路径不存在，定位包含本 `SKILL.md` 的目录。
-下文 `scripts/...` 均相对此目录，**不要**假设脚本位于 `/app/work` 或当前目录：
-
 ```bash
-export SKILL_DIR=/skills/weekly-skill
-test -f "$SKILL_DIR/scripts/pdf_layout.py" || {
-  echo "找不到 $SKILL_DIR/scripts/pdf_layout.py；请先定位本 Skill 安装目录" >&2
-  exit 2
-}
-python "$SKILL_DIR/scripts/pdf_layout.py" /path/to/paper.pdf \
+python scripts/pdf_layout.py /path/to/paper.pdf \
   --out /app/work/paper.layout.json \
   --text /app/work/paper.fulltext.txt
 ```
@@ -96,7 +87,7 @@ pdftoppm -f PAGE -l PAGE -r 150 -png /path/to/paper.pdf /app/work/page
 - **公式**：`formulas` 的原始文本是否保真（上下标、希腊字母、`±`、`≤`、`→` 等）；
   若文本层已丢失符号，对照渲染图用 Unicode/LaTeX 重建，并标 `confidence` 降低。
 - **页眉页脚**：确认 `headers_footers` 里的内容确实是页眉页脚，而不是正文第 1 行
-  （跨页重复文字为高置信页眉页脚；条带内单次出现文字标低置信并保留定位）。
+  （脚本只把"跨页重复出现"的顶部/底部文字判为页眉页脚）。
 
 ### 第 4 步：扫描版 / 无文字层 PDF
 
