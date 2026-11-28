@@ -676,6 +676,32 @@ class DocumentLayout:
             elif b.role == "abstract" and not abstract and b.kind == "text":
                 abstract = b.text
 
+        # Abstract headings are classified as headings, while their body text
+        # remains ordinary text blocks. Collect those blocks until the next
+        # page-1 heading; also handle an inline "Abstract: ..." heading.
+        if not abstract:
+            abstract_parts: List[str] = []
+            in_abstract = False
+            for b in self.blocks:
+                if b.page != 1:
+                    if in_abstract:
+                        break
+                    continue
+                if b.role == "abstract":
+                    in_abstract = True
+                    inline = re.match(
+                        r"^(?:abstract|摘要)\s*[:：]?\s*(.+)$",
+                        b.text, flags=re.IGNORECASE | re.DOTALL,
+                    )
+                    if inline:
+                        abstract_parts.append(inline.group(1).strip())
+                    continue
+                if in_abstract and b.kind == "heading":
+                    break
+                if in_abstract and b.kind == "text" and b.role == "body":
+                    abstract_parts.append(b.text)
+            abstract = " ".join(part for part in abstract_parts if part)
+
         return {
             "meta": {
                 "source": self.path,
