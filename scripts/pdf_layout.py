@@ -360,6 +360,7 @@ class DocumentLayout:
         self._split_embedded_headings()
         self._classify_blocks()
         self._classify_headers_footers()
+        self._split_reference_blocks()
         return self._build_output()
 
     def _split_embedded_headings(self) -> None:
@@ -621,6 +622,48 @@ class DocumentLayout:
                     b.confidence = 0.7
                     b.note = "in footer strip but text does not recur"
 
+    def _split_reference_blocks(self) -> None:
+        """Split bracket-numbered references merged into one text block.
+
+        PDF extraction often groups several entries such as ``[1] ... [2] ...``
+        into a single block. Split at explicit ``[n]`` / ``(n)`` markers while
+        retaining the original page and an approximate shared bbox. Numeric
+        ``1.`` markers are intentionally left unsplit because they are
+        ambiguous with ordinary numbered prose.
+        """
+        marker = re.compile(r"(?<!\S)(?:\[(\d+)\]|\((\d+)\))\s*")
+        new_blocks: List[Block] = []
+        for b in self.blocks:
+            if b.kind != "reference":
+                new_blocks.append(b)
+                continue
+            matches = list(marker.finditer(b.text))
+            if len(matches) < 2:
+                new_blocks.append(b)
+                continue
+            for idx, m in enumerate(matches):
+                end = matches[idx + 1].start() if idx + 1 < len(matches) else len(b.text)
+                text = b.text[m.start():end].strip()
+                if not text:
+                    continue
+                new_blocks.append(Block(
+                    id=f"{b.id}-r{idx + 1}",
+                    page=b.page,
+                    bbox=list(b.bbox),
+                    text=text,
+                    kind="reference",
+                    role="reference",
+                    column=b.column,
+                    font_size=b.font_size,
+                    font_flags=b.font_flags,
+                    font_name=b.font_name,
+                    confidence=1.0,
+                    note=f"split from {b.id}; bbox shared with source block",
+                ))
+        self.blocks = new_blocks
+        for p in self.pages:
+            p.blocks = [b for b in self.blocks if b.page == p.page_no]
+
     # ------------------------------------------------------------------ #
     def _build_output(self) -> Dict[str, Any]:
         # ---- reading order ----
@@ -659,7 +702,15 @@ class DocumentLayout:
         formulas = [b.to_dict() for b in self.blocks if b.kind == "formula"]
 
         # ---- references ----
-        references = [b.to_dict() for b in self.blocks if b.kind == "reference"]
+        references: List[Dict[str, Any]] = []
+        for b in self.blocks:
+            if b.kind != "reference":
+                continue
+            item = b.to_dict()
+            m = re.match(r"^(?:\[(\d+)\]|\((\d+)\)|(\d+)\.)", b.text)
+            if m:
+                item["index"] = int(next(g for g in m.groups() if g is not None))
+            references.append(item)
 
         # ---- document metadata ----
         title = ""
