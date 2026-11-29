@@ -89,6 +89,21 @@ def main(argv):
 
     ref_ms = char_multiset(pdftotext_text)
     ext_ms = char_multiset(extracted)
+
+    # full_text deliberately excludes running headers/footers, while pdftotext
+    # includes them. Subtract exactly the margin blocks recorded by the parser
+    # so intentional separation is not misreported as missing body content.
+    margin_ms = Counter()
+    for block in layout.get("blocks", []):
+        if block.get("role") in ("header", "footer"):
+            margin_ms.update(char_multiset(norm(block.get("text", ""))))
+    for ch, count in margin_ms.items():
+        remaining = ref_ms.get(ch, 0) - count
+        if remaining > 0:
+            ref_ms[ch] = remaining
+        else:
+            ref_ms.pop(ch, None)
+
     missing = {ch: ref_ms[ch] - ext_ms.get(ch, 0) for ch in ref_ms}
     extra = {ch: ext_ms.get(ch, 0) - ref_ms.get(ch, 0) for ch in ext_ms}
     missing = {k: v for k, v in missing.items() if v > 0}
@@ -101,11 +116,13 @@ def main(argv):
         "coverage_vs_pdftotext": round(coverage, 4),
         "pdftotext_chars": sum(ref_ms.values()),
         "extracted_chars": sum(ext_ms.values()),
+        "excluded_margin_chars": sum(margin_ms.values()),
         "missing_chars": dict(sorted(missing.items(), key=lambda kv: -kv[1])[:50]),
         "extra_chars": dict(sorted(extra.items(), key=lambda kv: -kv[1])[:50]),
         "verdict": "ok" if coverage >= 0.99 else ("acceptable" if coverage >= 0.95 else "gap"),
         "note": (
-            "Coverage compares the skill's full_text against pdftotext -layout. "
+            "Coverage compares the skill's full_text against pdftotext -layout "
+            "after subtracting parser-recorded header/footer blocks. "
             "Characters 'missing' are present in pdftotext but absent from the "
             "skill output; 'extra' are the reverse. Multi-column order is NOT "
             "captured here — verify reading order against rendered pages."
