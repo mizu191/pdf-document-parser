@@ -308,16 +308,16 @@ class PageLayout:
                 b.column = None
             return
         g0, g1 = self.column_gap
+        gap_center = (g0 + g1) / 2.0
         for b in self.blocks:
             w = b.bbox[2] - b.bbox[0]
             if w >= self.width * FULL_WIDTH_FRAC:
                 b.column = None  # full-width
-            elif b.bbox[2] <= (g0 + g1) / 2.0:
-                b.column = 0
-            elif b.bbox[0] >= (g0 + g1) / 2.0:
-                b.column = 1
             else:
-                b.column = None  # straddles the gap -> treat as full-width
+                # A short block ending inside the gutter still belongs to the
+                # column containing its horizontal centre.
+                center_x = (b.bbox[0] + b.bbox[2]) / 2.0
+                b.column = 0 if center_x < gap_center else 1
 
 
 # --------------------------------------------------------------------------- #
@@ -335,6 +335,7 @@ class DocumentLayout:
         self.headers_text: List[str] = []
         self.footers_text: List[str] = []
         self.warnings: List[str] = []
+        self.spanning_regions: Dict[int, List[List[float]]] = {}
 
     def run(self) -> Dict[str, Any]:
         if self.doc.is_encrypted:
@@ -666,6 +667,11 @@ class DocumentLayout:
 
     # ------------------------------------------------------------------ #
     def _build_output(self) -> Dict[str, Any]:
+        # Detect spanning tables/figures before reading order so their short
+        # captions can act as barriers at the correct vertical position.
+        tables: List[Dict[str, Any]] = self._extract_tables()
+        figures: List[Dict[str, Any]] = self._extract_figures()
+
         # ---- reading order ----
         order: List[str] = []
         full_text_parts: List[str] = []
@@ -691,12 +697,6 @@ class DocumentLayout:
                     "block_id": b.id,
                     "role": b.role,
                 })
-
-        # ---- tables (via PyMuPDF find_tables) ----
-        tables: List[Dict[str, Any]] = self._extract_tables()
-
-        # ---- figures (image blocks + captions) ----
-        figures: List[Dict[str, Any]] = self._extract_figures()
 
         # ---- formulas ----
         formulas = [b.to_dict() for b in self.blocks if b.kind == "formula"]
@@ -785,6 +785,21 @@ class DocumentLayout:
             return [b.id for b in headers] + [b.id for b in body] + \
                    [b.id for b in footers]
 
+        # Short captions of full-width tables/figures belong to those objects,
+        # even when their own text bbox is narrow.
+        for b in body:
+            if b.role not in ("caption", "table_caption", "figure_caption"):
+                continue
+            for region in self.spanning_regions.get(p.page_no, []):
+                vertical_gap = max(
+                    0.0,
+                    max(region[1], b.bbox[1]) - min(region[3], b.bbox[3]),
+                )
+                horizontal_overlap = min(region[2], b.bbox[2]) - max(region[0], b.bbox[0])
+                if vertical_gap <= 100 and horizontal_overlap > 0:
+                    b.column = None
+                    break
+
         full = [b for b in body if b.column is None]
         left = [b for b in body if b.column == 0]
         right = [b for b in body if b.column == 1]
@@ -792,11 +807,25 @@ class DocumentLayout:
         left.sort(key=lambda b: (b.bbox[1], b.bbox[0]))
         right.sort(key=lambda b: (b.bbox[1], b.bbox[0]))
 
-        # Column-first reading: full-width blocks first (title/abstract), then
-        # left column top-to-bottom, then right column top-to-bottom. This
-        # never mixes the two columns (the "排得对" requirement). Header/footer
-        # blocks are appended for traceability but excluded from running text.
-        result = [b.id for b in full] + [b.id for b in left] + [b.id for b in right]
+        # Full-width blocks are vertical barriers. Within each band, read the
+        # left column top-to-bottom and then the right column. This avoids both
+        # column interleaving and moving mid-page spanning objects to the top.
+        result: List[str] = []
+        band_start = float("-inf")
+        for barrier in full:
+            band_end = barrier.bbox[1]
+            for column_blocks in (left, right):
+                for b in column_blocks:
+                    center_y = (b.bbox[1] + b.bbox[3]) / 2.0
+                    if band_start <= center_y < band_end:
+                        result.append(b.id)
+            result.append(barrier.id)
+            band_start = barrier.bbox[3]
+        for column_blocks in (left, right):
+            for b in column_blocks:
+                center_y = (b.bbox[1] + b.bbox[3]) / 2.0
+                if center_y >= band_start:
+                    result.append(b.id)
         return [b.id for b in headers] + result + [b.id for b in footers]
 
     def _extract_tables(self) -> List[Dict[str, Any]]:
@@ -818,6 +847,8 @@ class DocumentLayout:
                 header_row = [str(c) for c in cells[0]] if cells else []
                 rows = [[str(c) for c in row] for row in cells[1:]]
                 bbox = list(tab.bbox) if hasattr(tab, "bbox") else []
+                if bbox and (bbox[2] - bbox[0]) >= p.width * FULL_WIDTH_FRAC:
+                    self.spanning_regions.setdefault(p.page_no, []).append(list(bbox))
                 tables.append({
                     "id": f"table-{len(tables) + 1}",
                     "page": p.page_no,
@@ -843,6 +874,9 @@ class DocumentLayout:
                 except Exception:
                     rects = []
                 for r in rects:
+                    rect_values = list(r)
+                    if (rect_values[2] - rect_values[0]) >= p.width * FULL_WIDTH_FRAC:
+                        self.spanning_regions.setdefault(p.page_no, []).append(rect_values)
                     figures.append({
                         "id": f"fig-{len(figures) + 1}",
                         "page": p.page_no,
